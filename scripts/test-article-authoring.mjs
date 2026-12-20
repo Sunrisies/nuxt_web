@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 const source = stripTypeScriptTypes(await readFile('app/utils/article-editor.ts', 'utf8'), { mode: 'transform' })
-const { articleDraftError, isArticleImageUrl, insertArticleImage } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+const { imageStorageSummary, validUploadImage, articleDraftError, isArticleImageUrl, insertArticleImage } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
 const valid = { title: '文章', summary: '', markdowncontent: '# 正文', category_id: 1, tag_ids: [1], cover_image: '' }
 assert.equal(articleDraftError(valid), '')
 assert.match(articleDraftError({ ...valid, title: '  ' }), /标题/)
@@ -27,3 +27,11 @@ assert.equal(provider.getImage(media, { modifiers: {} }, context).url, media)
 assert.equal(provider.getImage('/api/v1/users/default-avatar.webp?v=3', { modifiers: { width: 20, height: 20 } }, context).url, '/api/v1/users/default-avatar.webp?v=3')
 assert.equal(provider.getImage('/blog.webp', { modifiers: {} }, context).url, '/_ipx/_/blog.webp')
 console.log('Passed: uploaded API images bypass filesystem IPX; static images retain IPX')
+
+assert.ok(validUploadImage({ type: "image/jpeg", size: 10 * 1024 * 1024 }))
+assert.ok(!validUploadImage({ type: "image/png", size: 0 }))
+assert.ok(!validUploadImage({ type: "image/webp", size: 10 * 1024 * 1024 + 1 }))
+assert.ok(!validUploadImage({ type: "image/svg+xml", size: 1024 }))
+assert.equal(imageStorageSummary(4096, { url: "/a.webp", size: 1024 }), "WebP · 1.0 KB · 节省 75%")
+assert.equal(imageStorageSummary(20, { url: "/a.webp", size: 40 }), "WebP · 40 B")
+assert.equal(imageStorageSummary(20, { url: "/a.jpg" }), undefined)

@@ -1,6 +1,5 @@
 allowBuilds:
   '@parcel/watcher': true
-  better-sqlite3: true
   esbuild: true
   sharp: true
   unrs-resolver: true
@@ -78,3 +77,6 @@ overrides:
   glob@^10.0.0: ^14.0.6
   glob@^13.0.0: ^14.0.6
   minimatch@^10.0.0: ^11.0.8
+
+  semver@^6.0.0: 6.3.2
+  semver@^7.0.0: 7.8.6

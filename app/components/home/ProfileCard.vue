@@ -13,12 +13,11 @@
         <UButton
           variant="ghost"
           size="sm"
+          aria-label="GitHub"
           :to="'https://github.com/Sunrisies'"
           target="_blank"
         >
-          <Github
-            class="h-4 w-4"
-          />
+          <UIcon name="i-custom-github" class="h-4 w-4" />
         </UButton>
 
         <UButton
@@ -35,8 +34,3 @@
     </div>
   </div>
 </template>
-
-<script setup lang="ts">
-import { Github } from "lucide-vue-next"
-// import UserAvatar from '~/components/UserAvatar.vue'
-</script>

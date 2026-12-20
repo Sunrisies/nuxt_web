@@ -1,4 +1,3 @@
-import tailwindcss from "@tailwindcss/vite"
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   modules: [
@@ -7,7 +6,6 @@ export default defineNuxtConfig({
     "@nuxt/eslint",
     "@nuxtjs/mdc",
     "@nuxt/image",
-    "@nuxtjs/device",
     "@nuxtjs/color-mode",
     "nuxt-umami",
     "@nuxtjs/sitemap"
@@ -23,7 +21,7 @@ export default defineNuxtConfig({
     pageTransition: { name: "page", mode: "out-in" },
     layoutTransition: { name: "layout", mode: "out-in" }
   },
-  css: ["./app/assets/css/tailwind.css", "./app/assets/css/main.css"],
+  css: ["~/assets/css/tailwind.css", "~/assets/css/main.css"],
   site: {
     url: process.env.NUXT_PUBLIC_SITE_URL || "https://blog.sunrise1024.top"
   },
@@ -70,8 +68,7 @@ export default defineNuxtConfig({
         "@nuxt/ui > prosemirror-view",
         "@nuxt/ui > prosemirror-gapcursor"
       ]
-    },
-    plugins: [tailwindcss()]
+    }
   },
   eslint: {
     config: {

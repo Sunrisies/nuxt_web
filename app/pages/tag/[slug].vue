@@ -80,5 +80,3 @@ const versions = computed<ChangelogVersionProps[]>(() => {
   }))
 })
 </script>
-
-<style scoped lang="scss"></style>

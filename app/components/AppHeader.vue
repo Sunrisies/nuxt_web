@@ -92,5 +92,3 @@ async function handleLogout() {
 }
 async function submitSearch() { const q = search.value.trim(); if (!q) return; showSearch.value = false; await router.push({ path: "/search", query: { q } }) }
 </script>
-
-<style lang="scss" scoped></style>

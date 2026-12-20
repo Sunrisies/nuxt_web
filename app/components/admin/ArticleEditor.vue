@@ -13,18 +13,25 @@
     <div class="flex shrink-0 items-center gap-3 border-b px-3 py-2 text-xs text-muted sm:px-4">
       <input ref="bodyImageInput" type="file" accept="image/png,image/jpeg,image/webp" aria-label="上传正文图片文件" class="hidden" @change="uploadImage($event, 'body')">
       <UButton variant="ghost" size="sm" icon="i-heroicons-photo" :loading="uploading === 'body'" :disabled="!!uploading || saving || !ready" @click="rememberCursor(); bodyImageInput?.click()">插入图片</UButton>
-      <span class="hidden sm:inline">Markdown · 实时预览</span>
+      <span class="hidden sm:inline">Markdown · 实时预览 · 图片自动转 WebP</span>
       <div class="ml-auto flex gap-2 md:hidden" aria-label="编辑视图">
         <UButton size="sm" :variant="mobilePane === 'write' ? 'solid' : 'ghost'" @click="mobilePane = 'write'">编写内容</UButton>
         <UButton size="sm" :variant="mobilePane === 'preview' ? 'solid' : 'ghost'" @click="mobilePane = 'preview'">预览正文</UButton>
       </div>
       <UButton v-if="lastSaved?.published" :to="`/article/${lastSaved.uuid}`" target="_blank" size="sm" variant="ghost" class="ml-auto">查看文章</UButton>
     </div>
-    <div v-if="storageError || recovery || saveError || loadError" class="max-h-[35dvh] shrink-0 overflow-auto p-2 space-y-2">
+    <div v-if="storageError || recovery || saveError || loadError || draftConflict || autoSaveMessage" class="max-h-[35dvh] shrink-0 overflow-auto p-2 space-y-2">
       <UAlert v-if="storageError" color="warning" :title="storageError" />
       <UAlert v-if="recovery" title="发现此文章的本地未保存草稿"><template #actions><UButton @click="restoreDraft">恢复草稿</UButton><UButton variant="outline" @click="discardRecovery">放弃本地草稿</UButton></template></UAlert>
       <UAlert v-if="saveError" color="error" :title="saveError" />
       <UAlert v-if="loadError" color="error" :title="loadError"><template #actions><UButton @click="reloadNuxtApp()">重新加载</UButton></template></UAlert>
+      <UAlert v-if="draftConflict" color="warning" :title="draftConflict">
+        <template #actions>
+          <UButton color="primary" size="sm" @click="acceptCloudDraft">使用云端最新内容</UButton>
+          <UButton size="sm" variant="outline" @click="keepLocalAndRefreshVersion">保留本地内容并重新保存</UButton>
+        </template>
+      </UAlert>
+      <UAlert v-if="autoSaveMessage && !draftConflict" color="info" :title="autoSaveMessage" />
     </div>
     <p v-if="!ready && !loadError" class="p-4">正在加载编辑器…</p>
     <div v-else-if="ready" class="grid min-h-0 min-w-0 flex-1 md:grid-cols-2 overflow-hidden" data-testid="writing-workbench">
@@ -40,7 +47,7 @@
         </div>
       </section>
     </div>
-    <footer class="flex shrink-0 items-center justify-between border-t px-4 py-2 text-xs text-muted"><span>{{ dirty ? '未保存 · 本地草稿已保留' : lastSaved ? '已保存到后端' : '草稿' }}</span><span>{{ postForm.markdowncontent.length }} 字符</span></footer>
+    <footer class="flex shrink-0 items-center justify-between border-t px-4 py-2 text-xs text-muted"><span>{{ draftConflict ? '云端草稿冲突，请选择处理方式' : autoSaving ? '正在自动保存云端草稿…' : dirty ? '未保存 · 本地草稿已保留' : lastSaved ? '已保存到后端' : '草稿' }}</span><span>{{ postForm.markdowncontent.length }} 字符</span></footer>
     <UModal v-model:open="showSettings" title="文章设置" description="设置文章分类、标签、发布状态和封面。关闭弹窗后继续写作。" :dismissible="!saving && !uploading && !creatingOption" :ui="{ content: 'sm:max-w-2xl' }">
       <template #body>
         <fieldset :disabled="saving" class="space-y-5 min-w-0">
@@ -134,8 +141,9 @@
 
 <script setup lang="ts">
 import type { AdminPost, AdminNamedItem } from "~/types/admin"
+import type { DraftStatus, SaveDraftRequest } from "~/types/ops"
 import { http } from "~/composables/http"
-import { articleDraftError, insertArticleImage, isArticleImageUrl } from "~/utils/article-editor"
+import { imageStorageSummary, validUploadImage, articleDraftError, insertArticleImage, isArticleImageUrl, draftVersionFromUpdatedAt } from "~/utils/article-editor"
 const props = defineProps<{ uuid?: string }>()
 const router = useRouter()
 const toast = useToast()
@@ -184,6 +192,16 @@ let uploadController: AbortController | undefined
 let internalNavigation = false
 const saving = ref(false)
 
+// ─── 云端草稿自动保存 ────────────────────────────────────
+const draftVersion = ref("")
+const autoSaving = ref(false)
+const autoSaveMessage = ref("")
+const draftConflict = ref("")
+const cloudDraft = ref<DraftStatus | null>(null)
+let autoSaveTimer: ReturnType<typeof setInterval> | undefined
+let cloudSaveSession = 0
+let cloudSaveInFlight = false
+
 const defaultForm = {
   title: "",
   summary: "",
@@ -219,6 +237,13 @@ async function openEdit(summary: Pick<AdminPost, "uuid">) {
   editingLoading.value = true
   try {
     const post = await http<AdminPost>({ url: `/v1/posts/${encodeURIComponent(summary.uuid)}` })
+    // 草稿文章读取云端版本作为乐观锁版本号；非草稿 404 时保持空版本，退化为本地草稿。
+    if (!post.is_publish && !post.is_hide) {
+      try {
+        const draft = await http<DraftStatus>({ url: `/v1/posts/${encodeURIComponent(summary.uuid)}/draft` })
+        draftVersion.value = draftVersionFromUpdatedAt(draft.updated_at)
+      } catch { draftVersion.value = "" }
+    } else draftVersion.value = ""
 
   resetEditor()
   editingPost.value = post
@@ -233,6 +258,7 @@ async function openEdit(summary: Pick<AdminPost, "uuid">) {
   postForm.featured = post.featured ?? post.is_recommend ?? post.is_top ?? false
   baseline.value = JSON.stringify(postForm)
   offerRecovery()
+  startAutoSave()
   } catch {
     loadError.value = "文章详情加载失败，请重试"
     toast.add({ title: "文章详情加载失败，请重试", color: "error" })
@@ -243,9 +269,108 @@ async function openEdit(summary: Pick<AdminPost, "uuid">) {
 
 function resetEditor() {
   formSession++
+  cloudSaveSession++
   uploadController?.abort()
   uploading.value = null
   saveError.value = ""
+  autoSaveMessage.value = ""
+  draftConflict.value = ""
+  cloudDraft.value = null
+  stopAutoSave()
+}
+
+// 云端自动保存：仅对已有草稿文章生效，静默保存 + 状态提示，冲突时不覆盖。
+function startAutoSave() {
+  stopAutoSave()
+  if (!editingPost.value || !draftVersion.value) return
+  autoSaveTimer = setInterval(() => { void autoSaveCloudDraft() }, 15000)
+}
+function stopAutoSave() {
+  if (autoSaveTimer) { clearInterval(autoSaveTimer); autoSaveTimer = undefined }
+}
+
+function cloudDraftPayload(): SaveDraftRequest | null {
+  if (!editingPost.value || !draftVersion.value) return null
+  return {
+    markdowncontent: postForm.markdowncontent,
+    content: postForm.content,
+    title: postForm.title.trim(),
+    summary: postForm.summary,
+    cover_image: postForm.cover_image,
+    category_id: postForm.category_id ?? undefined,
+    tag_ids: postForm.tag_ids,
+    version: draftVersion.value
+  }
+}
+
+async function autoSaveCloudDraft() {
+  if (cloudSaveInFlight || saving.value || draftConflict.value || !dirty.value || !editingPost.value) return
+  const payload = cloudDraftPayload()
+  if (!payload) return
+  const session = cloudSaveSession
+  cloudSaveInFlight = true
+  autoSaving.value = true
+  try {
+    await http<AdminPost>({
+      url: `/v1/posts/${encodeURIComponent(editingPost.value.uuid)}/draft`,
+      method: "PUT",
+      body: payload
+    })
+    if (session !== cloudSaveSession) return
+    // 保存成功后重新读取 draft 版本号（PUT 响应 PostResponse 无 updated_at 字段）。
+    try {
+      const draft = await http<DraftStatus>({ url: `/v1/posts/${encodeURIComponent(editingPost.value.uuid)}/draft` })
+      draftVersion.value = draftVersionFromUpdatedAt(draft.updated_at)
+    } catch { /* 忽略 */ }
+    autoSaveMessage.value = `云端草稿已自动保存 · ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`
+  } catch (error) {
+    if (session !== cloudSaveSession) return
+    const failure = error as { statusCode?: number, status?: number, data?: { statusCode?: number, data?: DraftStatus } }
+    const status = failure?.statusCode ?? failure?.status ?? failure?.data?.statusCode
+    if (status === 409) {
+      const latest = failure?.data?.data
+      cloudDraft.value = latest ?? null
+      draftConflict.value = latest
+        ? `云端草稿已被其他设备更新（${latest.updated_at}），未覆盖。请选择处理方式。`
+        : "云端草稿版本冲突，未覆盖本地内容。请刷新后重试。"
+      stopAutoSave()
+      toast.add({ title: "云端草稿冲突", color: "warning" })
+    } else {
+      autoSaveMessage.value = "云端自动保存失败，本地草稿仍已保留"
+    }
+  } finally {
+    cloudSaveInFlight = false
+    autoSaving.value = false
+  }
+}
+
+function acceptCloudDraft() {
+  if (!cloudDraft.value) { draftConflict.value = ""; return }
+  const draft = cloudDraft.value
+  postForm.title = draft.title || ""
+  postForm.markdowncontent = draft.markdowncontent || ""
+  postForm.content = draft.content || ""
+  draftVersion.value = draftVersionFromUpdatedAt(draft.updated_at)
+  baseline.value = JSON.stringify(postForm)
+  draftConflict.value = ""
+  cloudDraft.value = null
+  try { localStorage.removeItem(draftKey.value) } catch { /* ignore */ }
+  startAutoSave()
+  toast.add({ title: "已载入云端最新草稿", color: "success" })
+}
+
+async function keepLocalAndRefreshVersion() {
+  if (!editingPost.value) return
+  try {
+    const draft = await http<DraftStatus>({ url: `/v1/posts/${encodeURIComponent(editingPost.value.uuid)}/draft` })
+    draftVersion.value = draftVersionFromUpdatedAt(draft.updated_at)
+    draftConflict.value = ""
+    cloudDraft.value = null
+    startAutoSave()
+    await autoSaveCloudDraft()
+  } catch (e) {
+    toast.add({ title: requestErrorMessage(e, "获取云端草稿失败"), color: "error" })
+  }
 }
 async function savePost(status?: number) {
   if (saving.value || uploading.value || creatingOption.value) return
@@ -282,6 +407,14 @@ async function savePost(status?: number) {
     }
     const uuid = saved?.uuid || editingPost.value?.uuid
     if (uuid) lastSaved.value = { uuid, published: body.status === 1, status: Number(body.status) }
+    // 手动保存会更新 updated_at，重新读取云端草稿以同步乐观锁版本。
+    if (editingPost.value && Number(body.status) === 0) {
+      try {
+        const latest = await http<DraftStatus>({ url: `/v1/posts/${encodeURIComponent(uuid || editingPost.value.uuid)}/draft` })
+        draftVersion.value = draftVersionFromUpdatedAt(latest.updated_at)
+      } catch { /* 非草稿文章没有 draft，忽略 */ }
+    }
+    autoSaveMessage.value = ""
     toast.add({ title: body.status === 1 ? "文章已发布" : body.status === 2 ? "文章已下线" : "草稿已保存", color: "success" })
     postForm.status = Number(body.status)
     baseline.value = JSON.stringify(postForm)
@@ -351,7 +484,7 @@ async function uploadImage(event: Event, target: "cover" | "body") {
   const file = input.files?.[0]
   input.value = ""
   if (!file || uploading.value) return
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024 || !file.size) {
+  if (!validUploadImage(file)) {
     toast.add({ title: "请选择不超过 10MB 的 PNG、JPG 或 WebP 图片", color: "error" })
     return
   }
@@ -362,7 +495,7 @@ async function uploadImage(event: Event, target: "cover" | "body") {
   try {
     const body = new FormData()
     body.append("file", file)
-    const image = await http<{ url: string }>({ url: "/v1/images/upload", method: "POST", body, timeout: 60000, signal: uploadController.signal })
+    const image = await http<{ url: string, size: number }>({ url: "/v1/images/upload", method: "POST", body, timeout: 60000, signal: uploadController.signal })
     if (!isArticleImageUrl(image.url)) throw new Error("服务器返回的图片地址无效")
     if (session !== formSession) return
     if (target === "cover") postForm.cover_image = image.url
@@ -373,7 +506,7 @@ async function uploadImage(event: Event, target: "cover" | "body") {
       nativeMarkdownInput.value?.focus()
       nativeMarkdownInput.value?.setSelectionRange(inserted.cursor, inserted.cursor)
     }
-    toast.add({ title: target === "cover" ? "封面已上传" : "图片已插入正文", color: "success" })
+    toast.add({ title: target === "cover" ? "封面已上传" : "图片已插入正文", description: imageStorageSummary(file.size, image), color: "success" })
   } catch (error) {
     if (session === formSession) toast.add({ title: requestErrorMessage(error, "图片上传失败，请重试"), color: "error" })
   } finally {
@@ -430,6 +563,8 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   formSession++
+  cloudSaveSession++
+  stopAutoSave()
   uploadController?.abort()
   window.removeEventListener("beforeunload", beforeUnload)
 })

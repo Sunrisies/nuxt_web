@@ -87,6 +87,8 @@ const navItems = [
   { label: "频道管理",   icon: "i-heroicons-clipboard-document", to: "/admin/channels" },
   { label: "CSDN 同步", icon: "i-heroicons-arrow-down-circle",  to: "/admin/csdn-sync" },
   { label: "SEO 分析",   icon: "i-heroicons-magnifying-glass",  to: "/admin/seo-analyzer" },
+  { label: "操作日志",   icon: "i-heroicons-clipboard-document-list", to: "/admin/operation-logs" },
+  { label: "备份管理",   icon: "i-heroicons-archive-box",         to: "/admin/backups" },
 ]
 
 function isActive(path: string) {

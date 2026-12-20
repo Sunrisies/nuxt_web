@@ -7,6 +7,15 @@ export interface ArticleDraft {
   cover_image: string
 }
 
+/**
+ * GET draft 的 updated_at 现在就是无损 RFC3339 北京时间（含 +08:00 与微秒），
+ * 可直接原样作为 PUT draft 的 version 回传。不要截断到秒、不要格式化或换算时区，
+ * 否则乐观锁的微秒级精确比较会失败。
+ */
+export function draftVersionFromUpdatedAt(value: string): string {
+  return value || ""
+}
+
 export function isArticleImageUrl(value: string): boolean {
   if (!value || /[\s<>]/.test(value)) return false
   if (value.startsWith("/")) return !value.startsWith("//") && !value.includes("\\")
@@ -32,4 +41,19 @@ export function insertArticleImage(source: string, start: number, end: number, u
   const escaped = url.replace(/[()\\]/g, character => encodeURIComponent(character).replace(/[()]/g, c => `%${c.charCodeAt(0).toString(16)}`))
   const image = `${from && source[from - 1] !== "\n" ? "\n\n" : ""}![${alt}](${escaped})\n\n`
   return { value: source.slice(0, from) + image + source.slice(to), cursor: from + image.length }
+}
+
+export function validUploadImage(file: Pick<File, "type" | "size">): boolean {
+  return ["image/png", "image/jpeg", "image/webp"].includes(file.type)
+    && file.size > 0 && file.size <= 10 * 1024 * 1024
+}
+
+export function imageStorageSummary(original: number, image: { url: string, size?: number }): string | undefined {
+  const size = image.size
+  if (!size || size < 0 || !Number.isFinite(size)) return
+  const format = /\.webp(?:$|[?#])/i.test(image.url) ? "WebP" : "图片"
+  const saved = Math.floor((1 - size / original) * 100)
+  const label = size < 1024 ? `${size} B` : size < 1024 ** 2
+    ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 ** 2).toFixed(2)} MB`
+  return `${format} · ${label}${saved > 0 ? ' · 节省 ' + saved + '%' : ''}`
 }

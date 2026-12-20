@@ -19,7 +19,15 @@ let detailFailed = false
 let mounted
 const adminRoute = { query: {} }
 const detail = { uuid: 'article-id', title: 'Original', content: '# Markdown', markdowncontent: '# Markdown', htmlcontent: '<h1>HTML</h1>', is_hide: true, is_top: true, category: { id: 1 }, tags: [{ id: 2 }] }
-const admin = vm.createContext({ ref, computed, reactive: value => value, definePageMeta() {}, useRoute: () => adminRoute, useRouter: () => ({ replace() {} }), watch() {}, onMounted(callback) { mounted = callback }, useToast: () => ({ add: notice => notices.push(notice) }), formatChineseDateTime: value => value, allAdminItems: async () => [], requestErrorMessage: (_, fallback) => fallback, console,
+const destinations = []
+const adminMocks = {
+  defineProps: () => ({ uuid: detail.uuid }),
+  useAdminSession: () => ({ user: ref({ uuid: 'admin' }) }),
+  onBeforeRouteLeave() {}, onBeforeUnmount() {},
+  window: { addEventListener() {} },
+  localStorage: { getItem: () => null, removeItem() {} },
+  navigateTo: path => destinations.push(path),
+  ref, computed, reactive: value => value, definePageMeta() {}, useRoute: () => adminRoute, useRouter: () => ({ replace() {} }), watch() {}, onMounted(callback) { mounted = callback }, useToast: () => ({ add: notice => notices.push(notice) }), formatChineseDateTime: value => value, allAdminItems: async () => [], requestErrorMessage: (_, fallback) => fallback, console,
   http: async request => {
     requests.push(request)
     if (request.url === '/v1/posts/article-id' && !request.method) {
@@ -28,10 +36,22 @@ const admin = vm.createContext({ ref, computed, reactive: value => value, define
     }
     return { data: [], pagination: { total: 0, limit: 10 } }
   }
-})
-await load('app/utils/article-editor.ts', admin, '({articleDraftError, insertArticleImage, isArticleImageUrl})')
-const editor = await load('app/pages/admin/posts/index.vue', admin, '{openEdit, savePost, closeForm, postForm, showFormModal}', true)
-await editor.openEdit({ uuid: 'article-id', title: 'List summary' })
+}
+const list = vm.createContext({ ...adminMocks })
+await load('app/pages/admin/posts/index.vue', list, '{openEdit}', true)
+adminRoute.query.edit = detail.uuid
+await mounted()
+assert.equal(destinations.at(-1), '/admin/posts/article-id/edit')
+
+async function mountEditor() {
+  const admin = vm.createContext({ ...adminMocks })
+  await load('app/utils/article-editor.ts', admin, '({articleDraftError, insertArticleImage, isArticleImageUrl})')
+  const component = await load('app/components/admin/ArticleEditor.vue', admin, '{openEdit, savePost, postForm, ready, loadError, saveError}', true)
+  await mounted()
+  return component
+}
+const editor = await mountEditor()
+assert.equal(editor.ready.value, true)
 assert.equal(editor.postForm.markdowncontent, '# Markdown')
 assert.equal(editor.postForm.content, '<h1>HTML</h1>')
 assert.equal(editor.postForm.status, 2)
@@ -45,13 +65,12 @@ delete detail.htmlcontent
 await editor.openEdit({ uuid: 'article-id' })
 await editor.savePost()
 assert.ok(!('content' in requests.filter(request => request.method === 'PUT').at(-1).body))
-adminRoute.query.edit = 'article-id'
-await mounted()
-assert.equal(editor.showFormModal.value, true)
-editor.closeForm()
+assert.equal(editor.saveError.value, '')
+assert.equal(requests.filter(request => request.method === 'PUT').length, 2)
 detailFailed = true
-await editor.openEdit({ uuid: 'article-id' })
-assert.equal(editor.showFormModal.value, false)
+const failedEditor = await mountEditor()
+assert.equal(failedEditor.ready.value, false)
+assert.match(failedEditor.loadError.value, /加载失败/)
 assert.equal(notices.at(-1).color, 'error')
 
 let stored = 'channel-token'

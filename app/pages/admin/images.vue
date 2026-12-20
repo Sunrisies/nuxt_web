@@ -5,7 +5,8 @@
       <input ref="fileInput" type="file" class="hidden" accept="image/png,image/jpeg,image/webp" aria-label="上传图片文件" @change="upload">
       <UButton icon="i-heroicons-arrow-up-tray" :loading="uploading" @click="fileInput?.click()">上传图片</UButton>
     </div>
-    <UAlert class="mb-4" title="图片删除保护" description="正文或封面仍在使用的图片不能删除，草稿和已下线文章同样受保护。请先移除文章中的引用并保存。" />
+    <p class="mb-4 text-sm text-muted">支持 10 MB 以内的 JPG、PNG 和 WebP。上传后自动转为 WebP，按比例缩小至 1920 × 1080 以内，保留原文件名方便搜索。</p>
+    <UAlert class="mb-4" title="图片删除保护" description="正文或封面仍在使用的图片不能删除，草稿、已下线和回收站文章同样受保护。请先移除文章中的引用并保存。" />
     <form class="mb-4 flex flex-wrap gap-2" @submit.prevent="searchImages">
       <UInput v-model="search" aria-label="图片文件名搜索" placeholder="按文件名搜索" :maxlength="100" class="w-full sm:w-72" />
       <UButton type="submit" :loading="loading">搜索</UButton>
@@ -49,7 +50,7 @@
           <p v-if="!selected.reference_count">未被已保存的文章引用。未保存的编辑内容不计入引用。</p>
           <ul class="space-y-3">
             <li v-for="reference in selected.references" :key="reference.uuid" class="rounded border border-gray-200 p-3 dark:border-zinc-700">
-              <NuxtLink :to="{ path: '/admin/posts', query: { edit: reference.uuid } }" class="text-primary underline">{{ reference.title }}</NuxtLink>
+              <NuxtLink :to="{ path: '/admin/posts', query: reference.status === 3 ? { status: 3, search: reference.title.slice(0, 100) } : { edit: reference.uuid } }" class="text-primary underline">{{ reference.title }}</NuxtLink>
               <p class="mt-1 text-sm">{{ statusName(reference.status) }} · {{ [reference.body ? '正文' : '', reference.cover ? '封面' : ''].filter(Boolean).join('、') }}</p>
             </li>
           </ul>
@@ -70,6 +71,7 @@
 </template>
 
 <script setup lang="ts">
+import { imageStorageSummary, validUploadImage } from "~/utils/article-editor"
 import type { AdminImage, AdminList } from "~/types/admin"
 import { http } from "~/composables/http"
 
@@ -101,7 +103,7 @@ const formatImageDate = (value: string) => {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" }).format(date)
 }
-const statusName = (status: number) => ["草稿", "已发布", "已下线"][status] || "未知状态"
+const statusName = (status: number) => ["草稿", "已发布", "已下线", "回收站"][status] || "未知状态"
 
 async function load() {
   const version = ++loadVersion
@@ -161,16 +163,16 @@ async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
+  if (!validUploadImage(file)) {
     toast.add({ title: "请选择不超过 10MB 的 PNG、JPG 或 WebP 图片", color: "error" }); input.value = ""; return
   }
   uploading.value = true
   try {
     const body = new FormData(); body.append("file", file)
-    await http({ url: "/v1/images/upload", method: "POST", body, timeout: 60000 })
+    const image = await http<{ url: string, size: number }>({ url: "/v1/images/upload", method: "POST", body, timeout: 60000 })
     search.value = ""; appliedSearch.value = ""
     await changePage(1)
-    toast.add({ title: "图片上传成功", color: "success" })
+    toast.add({ title: "图片上传成功", description: imageStorageSummary(file.size, image), color: "success" })
   } catch (e) { toast.add({ title: requestErrorMessage(e, "图片上传失败"), color: "error" }) }
   finally { uploading.value = false; input.value = "" }
 }

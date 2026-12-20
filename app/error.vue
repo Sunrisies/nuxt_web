@@ -72,7 +72,7 @@ const handleGoBack = () => {
 }
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .error-page {
   min-height: 100vh;
   display: flex;

@@ -1,5 +1,10 @@
 # AGENTS.md — 博客前端（web_nuxt）
 
+## 会话记忆协议（任何 agent 进入本项目先执行）
+- 开始工作前先读本目录 `STATE.md`（当前进度/决策/待办/下一步），据此接续，不要 resume/重放旧会话（冷恢复会耗尽额度）。
+- 完整协议见 `PROJECT_MEMORY.md`；工作结束前把状态、待办、下一步写回 `STATE.md`，关键决策即时更新。
+- 敏感信息（账号/密码/密钥）不得写入记忆文件；以用户当前指令为准。
+
 个人博客前台 + 管理后台：Nuxt 4 + Nuxt UI + TypeScript，BFF 转发到后端。
 仓库：`github.com/Sunrisies/nuxt_web`，主分支 `main`。
 
